@@ -1490,7 +1490,14 @@ fn spin(there: impl Fn() -> bool) {
 
 /// How many threads are kept for [`wide`].
 fn wide_threads() -> usize {
-    std::thread::available_parallelism().map_or(4, |n| n.get() / 4).clamp(2, 6)
+    static N: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *N.get_or_init(|| {
+        std::env::var("VICTORY_WIDE_THREADS")
+            .ok()
+            .and_then(|v| v.trim().parse::<usize>().ok())
+            .map(|n| n.clamp(1, 32))
+            .unwrap_or_else(|| std::thread::available_parallelism().map_or(4, |n| n.get() / 2).clamp(2, 11))
+    })
 }
 
 fn workers() -> &'static Workers {
@@ -1527,6 +1534,58 @@ fn workers() -> &'static Workers {
         }
     });
     workers
+}
+
+/// Handle to wait for jobs dispatched via [`wide_async`].
+pub(crate) struct WideWait(Arc<(Mutex<usize>, std::sync::Condvar)>);
+
+impl WideWait {
+    pub(crate) fn wait(self) {
+        let _wide = crate::timeline::span("waiting for wide_async");
+        let workers = workers();
+        loop {
+            let job = workers.jobs.lock().unwrap_or_else(|e| e.into_inner()).pop_front();
+            match job {
+                Some(job) => {
+                    workers.there.fetch_sub(1, Ordering::AcqRel);
+                    job();
+                }
+                None => break,
+            }
+        }
+        spin(|| self.0.0.try_lock().is_ok_and(|n| *n == 0));
+        let mut n = self.0.0.lock().unwrap_or_else(|e| e.into_inner());
+        while *n > 0 {
+            n = self.0.1.wait(n).unwrap_or_else(|e| e.into_inner());
+        }
+    }
+}
+
+/// Enqueues `jobs` onto the kept worker threads and returns immediately with a
+/// [`WideWait`] handle so the calling thread can overlap other work.
+fn wide_async(jobs: Vec<Job>) -> Option<WideWait> {
+    if jobs.is_empty() {
+        return None;
+    }
+    let workers = workers();
+    let left = Arc::new((Mutex::new(jobs.len()), std::sync::Condvar::new()));
+    {
+        let mut queue = workers.jobs.lock().unwrap_or_else(|e| e.into_inner());
+        for job in jobs {
+            let left = left.clone();
+            workers.there.fetch_add(1, Ordering::AcqRel);
+            queue.push_back(Box::new(move || {
+                job();
+                let mut n = left.0.lock().unwrap_or_else(|e| e.into_inner());
+                *n -= 1;
+                if *n == 0 {
+                    left.1.notify_all();
+                }
+            }));
+        }
+    }
+    workers.more.notify_all();
+    Some(WideWait(left))
 }
 
 /// Runs `jobs` on the kept threads and on this one, and returns when all
@@ -1620,6 +1679,15 @@ pub(crate) fn take_snapshots() {
         return;
     }
     wide(copy_jobs(snaps));
+}
+
+/// Starts taking the queued snapshots asynchronously on the worker pool.
+pub(crate) fn start_snapshots() -> Option<WideWait> {
+    let snaps = std::mem::take(&mut *SNAPS.lock().unwrap_or_else(|e| e.into_inner()));
+    if snaps.is_empty() {
+        return None;
+    }
+    wide_async(copy_jobs(snaps))
 }
 
 /// `copies` (from, to, bytes) as pieces of work of about [`WIDE_JOB`]

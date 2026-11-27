@@ -5749,17 +5749,14 @@ impl Host {
         crate::watch::ask_once_end();
         #[cfg(feature = "diagnostics")]
         split.part(2);
-        stage.next("submit: snapshots");
+        stage.next("submit: snapshots (async)");
         // The snapshots of the ranges shaders may write, if they were left
-        // for now (`crate::shadow::wide_back`): the refreshes are done, the
-        // lists have not gone to the card.
-        {
-            #[cfg(feature = "diagnostics")]
-            let snapshots = std::time::Instant::now();
-            crate::shadow::take_snapshots();
-            #[cfg(feature = "diagnostics")]
-            crate::copystat::add(crate::copystat::C::SnapshotUs, snapshots.elapsed().as_micros() as u64);
-        }
+        // for now (`crate::shadow::wide_back`): start them asynchronously now
+        // that refreshes are done, overlapping with card_before and descriptor
+        // finalization, and wait before ExecuteCommandLists.
+        #[cfg(feature = "diagnostics")]
+        let snapshots_started = std::time::Instant::now();
+        let snap_wait = crate::shadow::start_snapshots();
         #[cfg(feature = "diagnostics")]
         split.part(3);
         stage.next("submit: copies in the card's memory");
@@ -5795,6 +5792,12 @@ impl Host {
         // The slots that waited for a texture's host copy, before the
         // lists that may read them run.
         crate::descriptor::make_waiting();
+        if let Some(w) = snap_wait {
+            w.wait();
+        }
+        crate::shadow::take_snapshots();
+        #[cfg(feature = "diagnostics")]
+        crate::copystat::add(crate::copystat::C::SnapshotUs, snapshots_started.elapsed().as_micros() as u64);
         #[cfg(feature = "diagnostics")]
         split.part(15);
         let prepared = std::time::Instant::now();
