@@ -1,6 +1,40 @@
-# VIctory on an RX 7900 XTX
+# cool_fox (CGBJ RTX 3060 部署优化版)
 
-## Run the codec_d Windows build
+本项目是基于 **CGBJ** 的 **NVIDIA RTX 3060 (6GB VRAM) 部署优化版**，在 `VIctory` / `cool_fox` 高吞吐提交管线基础上，结合了 **VIctory NVIDIA DLSS (Streamline)** 与 **DexNom (DexNom RayTime)** 的画质、光追与纹理流式优化。
+
+## 唯一启动方式
+
+请直接运行根目录统一启动脚本：
+
+```cmd
+D:\GTA6PC\cool_fox\Launch-CoolFox.cmd
+```
+
+该脚本会调用 `Launch-CoolFox.ps1`，使用 `deploy\source\target\diag\victory.exe`（`diag` + `diagnostics` 特性），并自动配置 RTX 3060 6GB 优化参数、NVIDIA Streamline DLSS、时间戳日志与着色器预热流程。
+
+## 本地编译
+
+在 `D:\GTA6PC\cool_fox\deploy\source` 目录下执行：
+
+```powershell
+cargo build --locked --profile diag -p victory --features diagnostics
+```
+
+## 核心特性与技术整合
+
+1. **CGBJ / cool_fox RTX 3060 6GB 优化基线**
+   - `pareto-residency` 显存与提交内存准入控制（`crates/victory-gpu/src/residency.rs`），适配 6 GB 显存预算与 20 GB 共享内存上限。
+   - 多线程命令录制与异步提交（`VICTORY_THIN=1`、`VICTORY_ASYNC_SUBMIT=1`、`VICTORY_RELAY=2`、`VICTORY_LAND_THREADS=6`）。
+2. **VIctory NVIDIA DLSS（Streamline）**
+   - 通过 `crates/victory-gpu/src/streamline.rs` 在 `fidelityfx` HLE 边界接入 `sl.interposer.dll` 与 NGX DLSS（默认 `VICTORY_DLSS=1`、`VICTORY_DLSS_MODE=performance`）。
+3. **DexNom (DexNom RayTime) 渲染与光追移植**
+   - **Wave64 掩码恢复**（`crates/victory-shader/src/structure.rs`）：识别经由标量 `s_mov_b32` 跨分支保存并恢复的 Wave64 掩码，恢复体素可见性着色器。
+   - **细粒度光追策略**（`crates/victory-gpu/src/pipeline/ray_tracing.rs`）：支持 `VICTORY_RAY_TRACING=0|1|static-bvh` 按 Pass 控制光追构建/遍历/激活/解析。
+   - **稀疏纹理中间页驻留**（`crates/victory-gpu/src/texture.rs`）：支持仅中间页已提交的流式纹理字节统计与上传触发。
+
+---
+
+## 上游说明（VIctory / codec_d）
 
 Download and extract the Windows x64 ZIP from the [private releases](https://github.com/codec-d/cool_fox/releases/latest). Open PowerShell in the extracted folder and point the launcher at your own complete Xbox dump.
 
