@@ -2,6 +2,8 @@
 
 本项目是基于 **CGBJ** 的 **NVIDIA RTX 3060 (6GB VRAM) 部署优化版**，在 `VIctory` / `cool_fox` 高吞吐提交管线基础上，结合了 **VIctory NVIDIA DLSS (Streamline)** 与 **DexNom (DexNom RayTime)** 的画质、光追与纹理流式优化。
 
+> **当前状态**：当前实机最高帧率约 **10 帧（10 FPS）**。
+
 ## 唯一启动方式
 
 请直接运行根目录统一启动脚本：
